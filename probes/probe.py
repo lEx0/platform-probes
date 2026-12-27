@@ -216,6 +216,10 @@ def p_rate_graphql(pr):
 
 def p_rate_publish(pr):
     """Over the limit: can a review still be published through GraphQL."""
+    _, reviews, _ = rest("GET", f"/pulls/{pr['number']}/reviews?per_page=100")
+    for old in reviews:
+        if old["state"] == "PENDING":
+            log("delete old draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{old['id']}")))
     time.sleep(45)  # start from a clean minute
     for _ in range(4):
         c, res, _d = draft(pr, 30)
@@ -235,8 +239,11 @@ def p_rate_publish(pr):
     if r.get("errors") or c != 200:
         return
     rid = r["data"]["addPullRequestReview"]["pullRequestReview"]["id"]
-    log("GraphQL thread", short(gql(ADD, i={**i, "pullRequestReviewId": rid})))
-    log("GraphQL submit", short(gql("mutation($r:ID!){submitPullRequestReview(input:{pullRequestReviewId:$r,event:COMMENT}){pullRequestReview{state}}}", r=rid)))
+    for k in range(2):
+        log("GraphQL thread while limited", gql(ADD, i={**i, "pullRequestReviewId": rid})[:2])
+    time.sleep(30)
+    log("GraphQL thread 30 s later", gql(ADD, i={**i, "pullRequestReviewId": rid})[:2])
+    log("GraphQL submit", short(gql("mutation($r:ID!){submitPullRequestReview(input:{pullRequestReviewId:$r,event:COMMENT,body:\"probe: late\"}){pullRequestReview{state}}}", r=rid)))
 
 
 def p_gate_foreign(_):
