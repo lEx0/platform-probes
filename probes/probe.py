@@ -274,6 +274,16 @@ def p_rate_scope(pr):
     log("review without comments", short(rest("POST", f"/pulls/{n}/reviews", {"event": "COMMENT", "body": "probe: body only"})))
 
 
+def p_limit_state(pr):
+    """Is comment creation open right now, through REST and through GraphQL."""
+    log("time", time.strftime("%H:%M:%S", time.gmtime()))
+    log("REST draft with 1 comment", draft(pr, 1)[1])
+    _, r, _ = gql("mutation($p:ID!){addPullRequestReview(input:{pullRequestId:$p}){pullRequestReview{id databaseId}}}", p=pr["node_id"])
+    rev = r["data"]["addPullRequestReview"]["pullRequestReview"]
+    log("GraphQL thread", gql(ADD, i={"pullRequestReviewId": rev["id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"})[:2])
+    log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{rev['databaseId']}")))
+
+
 def p_gate_foreign(_):
     """A check with the required name, but from an App the rule is not bound to."""
     pr = find_pr("base-status")
