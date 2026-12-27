@@ -214,6 +214,30 @@ def p_rate_graphql(pr):
     log("check run right after", short(check_run(pr, "probe-burst")))
 
 
+def p_rate_publish(pr):
+    """Over the limit: can a review still be published through GraphQL."""
+    log("REST draft with 1 comment, past 500 this hour", draft(pr, 1)[1])
+    c, res, d = draft(pr, 1, keep=True)
+    log("draft", res)
+    if c != 200:
+        return
+    i = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    log("draft threads", burst(100, 0.4, lambda k: gql(ADD, i={**i, "pullRequestReviewId": d["node_id"]})))
+    rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")
+    log("REST draft while over the limit", draft(pr, 1)[1])
+    own, _ = own_and_other_threads(pr)
+    cid = own[0]["comments"]["nodes"][0]["databaseId"]
+    log("REST edit of a comment", short(rest("PATCH", f"/pulls/comments/{cid}", {"body": "probe: edited"})))
+    c, r, h = gql("mutation($p:ID!,$c:GitObjectID!){addPullRequestReview(input:{pullRequestId:$p,commitOID:$c}){pullRequestReview{id}}}",
+                  p=pr["node_id"], c=pr["head"]["sha"])
+    log("GraphQL new draft", short((c, r, h)))
+    if r.get("errors") or c != 200:
+        return
+    rid = r["data"]["addPullRequestReview"]["pullRequestReview"]["id"]
+    log("GraphQL thread", short(gql(ADD, i={**i, "pullRequestReviewId": rid})))
+    log("GraphQL submit", short(gql("mutation($r:ID!){submitPullRequestReview(input:{pullRequestReviewId:$r,event:COMMENT}){pullRequestReview{state}}}", r=rid)))
+
+
 def p_gate_foreign(_):
     """A check with the required name, but from an App the rule is not bound to."""
     pr = find_pr("base-status")
