@@ -279,6 +279,9 @@ def p_limit_state(pr):
     log("time", time.strftime("%H:%M:%S", time.gmtime()))
     log("REST draft with 1 comment", draft(pr, 1)[1])
     _, r, _ = gql("mutation($p:ID!){addPullRequestReview(input:{pullRequestId:$p}){pullRequestReview{id databaseId}}}", p=pr["node_id"])
+    if r.get("errors") or not r["data"]["addPullRequestReview"]:
+        log("GraphQL draft", r)
+        return
     rev = r["data"]["addPullRequestReview"]["pullRequestReview"]
     log("GraphQL thread", gql(ADD, i={"pullRequestReviewId": rev["id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"})[:2])
     log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{rev['databaseId']}")))
