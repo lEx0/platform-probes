@@ -4,8 +4,34 @@ on:
     branches: [claude/project-thread-qz7cee]
 permissions: {}
 jobs:
+  app:
+    name: own app
+    if: vars.PROBE_APP_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      max-parallel: 1
+      matrix:
+        profile: [app-write, app-read]
+    steps:
+      - uses: actions/checkout@v4
+      - id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.PROBE_APP_ID }}
+          private-key: ${{ secrets.PROBE_APP_KEY }}
+          permission-contents: ${{ matrix.profile == 'app-write' && 'write' || 'read' }}
+          permission-pull-requests: write
+          permission-checks: write
+      - run: python3 probes/probe.py
+        env:
+          PROBE_TOKEN: ${{ steps.token.outputs.token }}
+          PROBE_LABEL: ${{ matrix.profile }}
   read:
     name: contents read
+    needs: app
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -19,6 +45,8 @@ jobs:
           PROBE_LABEL: ${{ github.job }}
   write:
     name: contents write
+    needs: read
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: write

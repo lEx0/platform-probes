@@ -52,12 +52,25 @@ def short(res):
     return {"http": code, "headers": h}
 
 
-def find_pr():
+def find_pr(base="main"):
     owner = REPO.split("/")[0]
-    _, prs, _ = rest("GET", f"/pulls?state=open&head={owner}:{BRANCH}")
+    _, prs, _ = rest("GET", f"/pulls?state=open&base={base}&head={owner}:{BRANCH}")
     if not prs:
-        sys.exit(0)
+        raise LookupError("no pull request into " + base)
     return prs[0]
+
+
+def merge_state(pr):
+    """Merge state is computed in the background, so read it until it settles."""
+    seen = []
+    for _ in range(10):
+        time.sleep(2)
+        _, d, _ = state(pr)
+        p = d["data"]["repository"]["pullRequest"]
+        seen.append((p["mergeStateStatus"], p["reviewDecision"]))
+        if len(seen) > 2 and p["mergeable"] != "UNKNOWN" and seen[-1] == seen[-2] == seen[-3]:
+            break
+    return {"mergeStateStatus": seen[-1][0], "reviewDecision": seen[-1][1]}
 
 
 THREADS = """query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){
@@ -168,31 +181,95 @@ def p_rate_checks(pr):
 
 
 def p_rate_pending(pr):
-    """Draft review comments: nobody is notified, the draft is deleted at the end."""
+    """Draft review comments: nobody is notified, every draft is deleted."""
     path = f"/pulls/{pr['number']}/reviews"
     one = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
 
     def draft(n):
-        return rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
-
-    c, d, h = draft(1)
-    log("draft review", short((c, d, h)))
-    if c != 200:
-        return
-    rid = d["node_id"]
-    log("draft threads, one mutation each", burst(130, 0.4, lambda k: gql(ADD, i={**{"pullRequestReviewId": rid}, **one})))
-    log("check run right after", short(check_run(pr, "probe-burst")))
-    log("delete draft", short(rest("DELETE", f"{path}/{d['id']}")))
-    for i in range(6):
         t = time.time()
-        c, d, h = draft(100)
-        log(f"REST draft with 100 comments #{i + 1}", {**short((c, d, h)), "seconds": round(time.time() - t, 1)})
+        c, d, h = rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
+        res = {**short((c, d, h)), "seconds": round(time.time() - t, 1)}
+        if c == 200:
+            rest("DELETE", f"{path}/{d['id']}")
+        return c, res
+
+    for i in range(6):
+        c, res = draft(100)
+        log(f"REST draft with 100 comments #{i + 1}", res)
         if c != 200:
             break
-        c, d, h = rest("DELETE", f"{path}/{d['id']}")
-        if c != 200:
-            log("delete draft", short((c, d, h)))
-            break
+    else:
+        return
+    log("check run while limited", short(check_run(pr, "probe-burst")))
+    log("draft with 1 comment while limited", draft(1)[1])
+    time.sleep(60)
+    log("draft with 1 comment after 60 s", draft(1)[1])
+
+
+def p_gate_foreign(_):
+    """A check with the required name, but from an App the rule is not bound to."""
+    pr = find_pr("base-status")
+    log("gate before", merge_state(pr))
+    log("foreign check run", short(rest("POST", "/check-runs", {"name": "probe-gate", "head_sha": SHA, "status": "completed", "conclusion": "success"})))
+    log("gate with foreign success", merge_state(pr))
+
+
+def p_gate(_):
+    """The required check in every state it can have."""
+    pr = find_pr("base-status")
+    log("gate missing", merge_state(pr))
+    cases = [("queued", None), ("in_progress", None)] + [("completed", c) for c in (
+        "success", "failure", "neutral", "failure", "skipped", "action_required", "cancelled", "timed_out", "success")]
+    for st, con in cases:
+        body = {"name": "probe-gate", "head_sha": SHA, "status": st}
+        if con:
+            body["conclusion"] = con
+        c, d, h = rest("POST", "/check-runs", body)
+        log(f"gate {con or st}", merge_state(pr) if c == 201 else short((c, d, h)))
+
+
+def p_approvals(_):
+    """Does an approval by this token satisfy a rule that asks for one approval."""
+    for base in ("base-approve", "base-classic"):
+        pr = find_pr(base)
+        log(base + " before", merge_state(pr))
+        res = rest("POST", f"/pulls/{pr['number']}/reviews", {"commit_id": pr["head"]["sha"], "event": "APPROVE"})
+        log(base + " approve", short(res))
+        if res[0] == 200:
+            _, d, _ = state(pr)
+            log(base + " after", {**merge_state(pr), "reviews": d["data"]["repository"]["pullRequest"]["latestReviews"]["nodes"]})
+            log(base + " dismiss", short(rest("PUT", f"/pulls/{pr['number']}/reviews/{res[1]['id']}/dismissals", {"message": "probe done"})))
+
+
+def p_threads(_):
+    """Rule that asks for resolved conversations: is hiding a comment enough."""
+    pr = find_pr("base-threads")
+    log("no threads", merge_state(pr))
+    log("comment", short(rest("POST", f"/pulls/{pr['number']}/reviews", {"commit_id": pr["head"]["sha"], "event": "COMMENT", "body": "probe",
+        "comments": [{"path": "fixture/added.txt", "side": "RIGHT", "line": 3, "body": "probe: thread"}]})))
+    log("open thread", merge_state(pr))
+    t = own_and_other_threads(pr)[0][-1]
+    gql("mutation($s:ID!){minimizeComment(input:{subjectId:$s,classifier:RESOLVED}){clientMutationId}}", s=t["comments"]["nodes"][0]["id"])
+    log("minimized", merge_state(pr))
+    c, d, _ = gql("mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}", t=t["id"])
+    log("resolve", d)
+    log("resolved", merge_state(pr))
+
+
+def p_outside(_):
+    """Comments in a changed file, away from the changed lines. The change is on line 100."""
+    pr = find_pr("base-status")
+    c, d, h = rest("POST", f"/pulls/{pr['number']}/reviews", {"commit_id": pr["head"]["sha"]})
+    log("draft", short((c, d, h)))
+    base = {"path": "fixture/long.txt", "body": "probe: outside", "pullRequestReviewId": d["node_id"]}
+    for side in ("RIGHT", "LEFT"):
+        for line in (100, 103, 104, 10):
+            c, r, _ = gql(ADD, i={**base, "line": line, "side": side})
+            log(f"graphql {side} {line}", {"http": c, "answer": r})
+    log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")))
+    for extra in ({"line": 104, "side": "RIGHT"}, {"line": 10, "side": "RIGHT"}):
+        log(f"rest comment {extra['line']}", short(rest("POST", f"/pulls/{pr['number']}/comments",
+            {"commit_id": pr["head"]["sha"], "path": "fixture/long.txt", "body": "probe: outside", **extra})))
 
 
 PROBES = {k[2:]: v for k, v in globals().items() if k.startswith("p_")}

@@ -1,1 +1,1 @@
-{"read": ["rate_checks"], "write": ["rate_pending"]}
+{"write": ["rate_pending"]}
