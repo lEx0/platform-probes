@@ -216,6 +216,7 @@ def p_rate_graphql(pr):
 
 def p_rate_publish(pr):
     """Over the limit: can a review still be published through GraphQL."""
+    time.sleep(60)  # start from a clean minute
     c, res, d = draft(pr, 1, keep=True)
     log("draft", res)
     if c != 200:
