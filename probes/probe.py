@@ -255,6 +255,25 @@ def p_rate_publish(pr):
     log("GraphQL submit", short(gql("mutation($r:ID!){submitPullRequestReview(input:{pullRequestReviewId:$r,event:COMMENT,body:\"probe: late\"}){pullRequestReview{state}}}", r=rid)))
 
 
+def p_rate_scope(pr):
+    """Which other writes are closed once review comments are."""
+    time.sleep(30)  # start from a clean minute
+    for _ in range(4):
+        c, res, _d = draft(pr, 30)
+        log("REST draft with 30 comments", res)
+        if c != 200:
+            break
+    else:
+        return
+    n = pr["number"]
+    log("PR comment", short(rest("POST", f"/issues/{n}/comments", {"body": "probe: plain comment"})))
+    log("REST reply", short(rest("POST", f"/pulls/{n}/comments", {"body": "probe: reply", "in_reply_to": 5068532665})))
+    log("GraphQL reply", gql("mutation($t:ID!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:\"probe: reply\"}){comment{id}}}",
+                             t="PRRT_kwDOWkIKFM7JYv16")[:2])
+    log("GraphQL PR comment", gql("mutation($s:ID!){addComment(input:{subjectId:$s,body:\"probe: plain comment\"}){commentEdge{node{id}}}}", s=pr["node_id"])[:2])
+    log("review without comments", short(rest("POST", f"/pulls/{n}/reviews", {"event": "COMMENT", "body": "probe: body only"})))
+
+
 def p_gate_foreign(_):
     """A check with the required name, but from an App the rule is not bound to."""
     pr = find_pr("base-status")
