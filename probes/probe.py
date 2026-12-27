@@ -216,20 +216,15 @@ def p_rate_graphql(pr):
 
 def p_rate_publish(pr):
     """Over the limit: can a review still be published through GraphQL."""
-    c, res, d = draft(pr, 1, keep=True)
-    log("draft", res)
-    if c != 200:
+    time.sleep(45)  # start from a clean minute
+    for _ in range(4):
+        c, res, _d = draft(pr, 30)
+        log("REST draft with 30 comments", res)
+        if c != 200:
+            break
+    else:
         return
     i = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
-    many = "mutation($i:AddPullRequestReviewThreadInput!){%s}" % " ".join(
-        f"t{k}:addPullRequestReviewThread(input:$i){{thread{{id}}}}" for k in range(12))
-    for k in range(9):
-        t = time.time()
-        c, r, h = gql(many, i={**i, "pullRequestReviewId": d["node_id"]})
-        made = sum(1 for v in ((r or {}).get("data") or {}).values() if v and v["thread"])
-        log("12 threads in one request", {**short((c, r, h)), "data": None, "made": made, "seconds": round(time.time() - t, 1)})
-    rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")
-    log("REST draft while over the limit", draft(pr, 1)[1])
     c, r, h = state(pr)
     log("GraphQL read", short((c, r, h)) if r.get("errors") else c)
     cid = 5068532665
