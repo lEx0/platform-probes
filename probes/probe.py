@@ -201,17 +201,26 @@ def p_rate_batches(pr):
             break
 
 
-def p_rate_graphql(pr):
-    """Past 500 comments an hour through GraphQL drafts."""
+def p_rate_hour(pr):
+    """Below 80 a minute, past 500 an hour. A refused thread comes back as null, without an error."""
+    time.sleep(30)  # start from a clean minute
     c, res, d = draft(pr, 1, keep=True)
     log("draft", res)
     if c != 200:
         return
     i = {"pullRequestReviewId": d["node_id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
-    log("draft threads, one mutation each", burst(420, 0.4, lambda k: gql(ADD, i=i)))
+    made, t0 = 0, time.time()
+    for k in range(300):
+        t = time.time()
+        c, r, h = gql(ADD, i=i)
+        if c != 200 or r.get("errors") or not r["data"]["addPullRequestReviewThread"]["thread"]:
+            log("refused", {"http": c, "answer": r, "headers": h})
+            break
+        made += 1
+        time.sleep(max(0, 0.85 - (time.time() - t)))
+    log("threads made", {"made": made, "seconds": round(time.time() - t0)})
     log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")))
-    log("REST draft with 1 comment right after", draft(pr, 1)[1])
-    log("check run right after", short(check_run(pr, "probe-burst")))
+    log("REST draft right after", draft(pr, 1)[1])
 
 
 def p_rate_publish(pr):
