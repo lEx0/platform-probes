@@ -246,7 +246,7 @@ def p_threads(_):
     pr = find_pr("base-threads")
     log("no threads", merge_state(pr))
     log("comment", short(rest("POST", f"/pulls/{pr['number']}/reviews", {"commit_id": pr["head"]["sha"], "event": "COMMENT", "body": "probe",
-        "comments": [{"path": "fixture/added.txt", "side": "RIGHT", "line": 3, "body": "probe: thread"}]})))
+        "comments": [{"path": "fixture/long.txt", "side": "RIGHT", "line": 100, "body": "probe: thread"}]})))
     log("open thread", merge_state(pr))
     t = own_and_other_threads(pr)[0][-1]
     gql("mutation($s:ID!){minimizeComment(input:{subjectId:$s,classifier:RESOLVED}){clientMutationId}}", s=t["comments"]["nodes"][0]["id"])
