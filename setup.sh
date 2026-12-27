@@ -6,16 +6,11 @@ set -euo pipefail
 R=lEx0/platform-probes
 api() { local path=$1; shift; gh api "repos/$R/$path" "$@"; }
 
-# Base branches: main plus one long file, so a pull request can change its middle only.
-head=$(api git/ref/heads/main --jq .object.sha)
-if ! api git/ref/heads/base-status >/dev/null 2>&1; then
-  tree=$(api git/trees -f base_tree="$head" -f 'tree[][path]=fixture/long.txt' -f 'tree[][mode]=100644' \
-    -f 'tree[][type]=blob' -f "tree[][content]=$(seq -f 'line %g' 1 200)" --jq .sha)
-  commit=$(api git/commits -f message='Add long fixture' -f tree="$tree" -f "parents[]=$head" --jq .sha)
-  for b in status approve classic threads; do
-    api git/refs -f ref="refs/heads/base-$b" -f sha="$commit" --silent
-  done
-fi
+# Base branches: one commit with a long file, so a pull request can change its middle only.
+base=f90f59a10b5a2c70130586b7417741a4c7d3c2c1
+for b in status approve classic threads; do
+  api "git/ref/heads/base-$b" >/dev/null 2>&1 || api git/refs -f ref="refs/heads/base-$b" -f sha="$base" --silent
+done
 
 ruleset() { # branch, rule as JSON
   api rulesets --jq '.[].name' | grep -x "probe-$1" >/dev/null && return
