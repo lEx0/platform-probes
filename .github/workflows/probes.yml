@@ -1,0 +1,28 @@
+name: probes
+on:
+  push:
+    branches: [claude/project-thread-qz7cee]
+permissions: {}
+jobs:
+  read:
+    name: contents read
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps: &steps
+      - uses: actions/checkout@v4
+      - run: python3 probes/probe.py
+        env:
+          PROBE_TOKEN: ${{ github.token }}
+          PROBE_LABEL: ${{ github.job }}
+  write:
+    name: contents write
+    needs: read
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: write
+    steps: *steps
