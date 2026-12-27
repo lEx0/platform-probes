@@ -180,30 +180,38 @@ def p_rate_checks(pr):
     log("check runs", burst(130, 0.4, lambda k: check_run(pr, "probe-burst")))
 
 
-def p_rate_pending(pr):
-    """Draft review comments: nobody is notified, every draft is deleted."""
+def draft(pr, n, keep=False):
+    """A draft review with n comments. Nobody is notified."""
     path = f"/pulls/{pr['number']}/reviews"
     one = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    t = time.time()
+    c, d, h = rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
+    res = {**short((c, d, h)), "seconds": round(time.time() - t, 1)}
+    if c == 200 and not keep:
+        rest("DELETE", f"{path}/{d['id']}")
+    return c, res, d
 
-    def draft(n):
-        t = time.time()
-        c, d, h = rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
-        res = {**short((c, d, h)), "seconds": round(time.time() - t, 1)}
-        if c == 200:
-            rest("DELETE", f"{path}/{d['id']}")
-        return c, res
 
-    for i in range(6):
-        c, res = draft(100)
-        log(f"REST draft with 100 comments #{i + 1}", res)
+def p_rate_batches(pr):
+    """Do comments inside one REST review count one by one."""
+    for i in range(8):
+        c, res, _ = draft(pr, 30)
+        log(f"REST draft with 30 comments #{i + 1}", res)
         if c != 200:
             break
-    else:
+
+
+def p_rate_graphql(pr):
+    """Past 500 comments an hour through GraphQL drafts."""
+    c, res, d = draft(pr, 1, keep=True)
+    log("draft", res)
+    if c != 200:
         return
-    log("check run while limited", short(check_run(pr, "probe-burst")))
-    log("draft with 1 comment while limited", draft(1)[1])
-    time.sleep(60)
-    log("draft with 1 comment after 60 s", draft(1)[1])
+    i = {"pullRequestReviewId": d["node_id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    log("draft threads, one mutation each", burst(420, 0.4, lambda k: gql(ADD, i=i)))
+    log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")))
+    log("REST draft with 1 comment right after", draft(pr, 1)[1])
+    log("check run right after", short(check_run(pr, "probe-burst")))
 
 
 def p_gate_foreign(_):
