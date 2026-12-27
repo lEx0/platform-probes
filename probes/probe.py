@@ -222,12 +222,12 @@ def p_rate_publish(pr):
         return
     i = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
     many = "mutation($i:AddPullRequestReviewThreadInput!){%s}" % " ".join(
-        f"t{k}:addPullRequestReviewThread(input:$i){{thread{{id}}}}" for k in range(50))
-    for k in range(2):
+        f"t{k}:addPullRequestReviewThread(input:$i){{thread{{id}}}}" for k in range(12))
+    for k in range(9):
         t = time.time()
         c, r, h = gql(many, i={**i, "pullRequestReviewId": d["node_id"]})
         made = sum(1 for v in ((r or {}).get("data") or {}).values() if v and v["thread"])
-        log("50 threads in one request", {**short((c, r, h)), "data": None, "made": made, "seconds": round(time.time() - t, 1)})
+        log("12 threads in one request", {**short((c, r, h)), "data": None, "made": made, "seconds": round(time.time() - t, 1)})
     rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")
     log("REST draft while over the limit", draft(pr, 1)[1])
     c, r, h = state(pr)
