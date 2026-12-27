@@ -19,7 +19,6 @@ jobs:
           PROBE_LABEL: ${{ github.job }}
   write:
     name: contents write
-    needs: read
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,1 +1,1 @@
-{"probes": ["seed","rest_batch","resolve","minimize","approve"]}
+{"read": ["rate_checks"], "write": ["rate_pending"]}

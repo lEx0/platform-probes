@@ -145,11 +145,61 @@ def p_approve(pr):
             log("dismiss " + ev, short(rest("PUT", f"/pulls/{pr['number']}/reviews/{res[1]['id']}/dismissals", {"message": "probe done"})))
 
 
+def burst(n, gap, fn):
+    """Call fn up to n times, stop at the first refusal."""
+    t0 = time.time()
+    for k in range(1, n + 1):
+        t = time.time()
+        code, data, h = fn(k)
+        errs = data.get("errors") if isinstance(data, dict) else None
+        if code >= 400 or errs:
+            return {"ok": k - 1, "seconds": round(time.time() - t0, 1), "refused": short((code, data, h))}
+        time.sleep(max(0, gap - (time.time() - t)))
+    return {"ok": n, "seconds": round(time.time() - t0, 1), "refused": None}
+
+
+def check_run(pr, name):
+    return rest("POST", "/check-runs", {"name": name, "head_sha": SHA, "status": "completed", "conclusion": "neutral"})
+
+
+def p_rate_checks(pr):
+    """More than 80 check runs within a minute."""
+    log("check runs", burst(130, 0.4, lambda k: check_run(pr, "probe-burst")))
+
+
+def p_rate_pending(pr):
+    """Draft review comments: nobody is notified, the draft is deleted at the end."""
+    path = f"/pulls/{pr['number']}/reviews"
+    one = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+
+    def draft(n):
+        return rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
+
+    c, d, h = draft(1)
+    log("draft review", short((c, d, h)))
+    if c != 200:
+        return
+    rid = d["node_id"]
+    log("draft threads, one mutation each", burst(130, 0.4, lambda k: gql(ADD, i={**{"pullRequestReviewId": rid}, **one})))
+    log("check run right after", short(check_run(pr, "probe-burst")))
+    log("delete draft", short(rest("DELETE", f"{path}/{d['id']}")))
+    for i in range(6):
+        t = time.time()
+        c, d, h = draft(100)
+        log(f"REST draft with 100 comments #{i + 1}", {**short((c, d, h)), "seconds": round(time.time() - t, 1)})
+        if c != 200:
+            break
+        c, d, h = rest("DELETE", f"{path}/{d['id']}")
+        if c != 200:
+            log("delete draft", short((c, d, h)))
+            break
+
+
 PROBES = {k[2:]: v for k, v in globals().items() if k.startswith("p_")}
 
 if __name__ == "__main__":
     pr = find_pr()
-    for name in json.load(open("probes/select.json"))["probes"]:
+    for name in json.load(open("probes/select.json")).get(LABEL, []):
         try:
             PROBES[name](pr)
         except Exception as e:  # keep the job green, the log is the result
