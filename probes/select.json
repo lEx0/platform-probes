@@ -1,1 +1,6 @@
-{}
+{
+  "app-write": ["gate_foreign", "approvals", "seed", "resolve"],
+  "app-read": ["approvals", "seed", "resolve"],
+  "read": ["gate", "outside", "approvals"],
+  "write": ["threads", "approvals"]
+}

@@ -90,6 +90,7 @@ def own_and_other_threads(pr):
     _, d, _ = state(pr)
     me = d["data"]["viewer"]["login"].replace("[bot]", "")
     nodes = d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    nodes = [t for t in nodes if t and t["comments"]["nodes"] and t["comments"]["nodes"][0]["author"]]
     own = [t for t in nodes if t["comments"]["nodes"][0]["author"]["login"] == me]
     other = [t for t in nodes if t["comments"]["nodes"][0]["author"]["login"] != me]
     return own, other
