@@ -8,7 +8,7 @@ api() { local path=$1; shift; gh api "repos/$R/$path" "$@"; }
 
 # Base branches: one commit with a long file, so a pull request can change its middle only.
 base=f90f59a10b5a2c70130586b7417741a4c7d3c2c1
-for b in status approve classic threads; do
+for b in status status2 approve classic threads; do
   api "git/ref/heads/base-$b" >/dev/null 2>&1 || api git/refs -f ref="refs/heads/base-$b" -f sha="$base" --silent
 done
 
@@ -21,7 +21,9 @@ pr_rule() { # approvals, threads must be resolved
   printf '{"type":"pull_request","parameters":{"required_approving_review_count":%s,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":%s}}' "$1" "$2"
 }
 # 15368 is the App behind GitHub Actions job tokens.
-ruleset status '{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"probe-gate","integration_id":15368}]}}'
+gate='{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"probe-gate","integration_id":15368}]}}'
+ruleset status "$gate"
+ruleset status2 "$gate"
 ruleset approve "$(pr_rule 1 false)"
 ruleset threads "$(pr_rule 0 true)"
 echo '{"required_status_checks":null,"enforce_admins":true,"required_pull_request_reviews":{"required_approving_review_count":1},"restrictions":null}' |

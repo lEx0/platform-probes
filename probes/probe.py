@@ -307,6 +307,7 @@ def p_gate(_):
             body["conclusion"] = con
         c, d, h = rest("POST", "/check-runs", body)
         log(f"gate {con or st}", merge_state(pr) if c == 201 else short((c, d, h)))
+    log("same check seen by a second PR into another branch", merge_state(find_pr("base-status2")))
 
 
 def p_approvals(_):
