@@ -311,6 +311,34 @@ def p_gate(_):
     log("same check seen by a second PR into another branch", merge_state(find_pr("base-status2")))
 
 
+def p_gate_update(_):
+    """The required check updated in place, and an older run updated after a newer one."""
+    pr = find_pr("base-status")
+
+    def send(what, st, con=None, run=None):
+        body = {"status": st, **({"conclusion": con} if con else {})}
+        if run:
+            res = rest("PATCH", f"/check-runs/{run}", body)
+        else:
+            res = rest("POST", "/check-runs", {"name": "probe-gate", "head_sha": SHA, **body})
+        d = res[1] or {}
+        log(f"{what}: {con or st}", {"http": res[0], "answer": [d.get("status"), d.get("conclusion"), d.get("message")], **merge_state(pr)})
+        return d.get("id") or run
+
+    a = send("create A", "in_progress")
+    send("update A", "completed", "success", a)
+    send("update A", "in_progress", None, a)
+    send("update A", "completed", "failure", a)
+    send("update A", "completed", "success", a)
+    b = send("create B", "completed", "failure")
+    send("update older A", "completed", "success", a)
+    send("update B", "completed", "success", b)
+    send("update older A", "completed", "failure", a)
+    send("update older A", "in_progress", None, a)
+    _, d, _ = rest("GET", f"/commits/{SHA}/check-runs?check_name=probe-gate&filter=latest")
+    log("REST filter=latest", [[r["id"] == b and "B" or "A", r["status"], r["conclusion"]] for r in d["check_runs"]])
+
+
 def p_approvals(_):
     """Does an approval by this token satisfy a rule that asks for one approval."""
     for base in ("base-approve", "base-classic"):
