@@ -72,37 +72,21 @@ show("permission of a stranger", [s, r.get("permission"), r.get("role_name"), r.
 s, h, r = call(read, "POST", f"/repositories/{rid}/check-runs", {"name": "refused", "head_sha": SHA})
 show("a missing right", [s, r.get("message"), {k: v for k, v in h.items() if "permission" in k.lower() or "ratelimit" in k.lower()}])
 
-Q = json.load(open("probes/queries.json"))
-s, h, bot = call(read, "GET", f"/users/{me['slug']}%5Bbot%5D")
-show("account of the App", [s, bot.get("id"), bot.get("login"), bot.get("type")])
-
-
-def ask(name, **v):
-    s, h, r = call(read, "POST", "/graphql", {"query": Q[name], "variables": v})
-    return s, r
-
-
-s, r = ask("pullsQuery", repo=repo["node_id"], after=None)
-conn = r["data"]["node"]["pullRequests"]
-show("pullsQuery", [s, r.get("errors"), conn["pageInfo"], base64.b64decode(conn["pageInfo"]["endCursor"].split(":")[-1] + "==").hex(), [[p["number"], p["updatedAt"], p["author"], p["headRepository"]] for p in conn["nodes"]]])
-for n in [p["number"] for p in conn["nodes"]]:
-    s, r = ask("threadsQuery", repo=repo["node_id"], number=n, after=None)
-    t = r["data"]["node"]["pullRequest"]["reviewThreads"]
-    show(f"threads of {n}", [s, r.get("errors"), len(t["nodes"]), t["pageInfo"]["hasNextPage"], t["nodes"][:1]])
-    if t["nodes"]:
-        s, r = ask("commentsQuery", thread=t["nodes"][0]["id"], after=None)
-        show("comments of a thread", [s, r.get("errors"), len(r["data"]["node"]["comments"]["nodes"])])
-s, r = ask("pullQuery", repo=repo["node_id"], number=999999)
-show("no such pull request", [s, r])
-for ref in ("main", "base-status", "base-approve", "base-classic", "claude/project-thread-1ftzx9", "nothing-here"):
-    s, r = ask("rulesQuery", repo=repo["node_id"], ref="refs/heads/" + ref)
-    show(f"rulesQuery {ref}", [s, r])
-s, h, r = call(read, "GET", f"/repositories/{rid}/branches/claude%2Fproject-thread-1ftzx9")
-show("branch with a slash", [s, r.get("name")])
-env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
-       "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64.b64encode(f"x-access-token:{read}".encode()).decode()}
-g = subprocess.run(["git", "ls-remote", "--", f"https://github.com/{repo['full_name']}.git", "refs/pull/1/head"], capture_output=True, text=True, env=env, cwd="/tmp")
-show("git", [g.returncode, g.stdout])
+for who in ("github-actions", "dependabot", me["slug"]):
+    s, h, r = call(read, "GET", f"/users/{who}%5Bbot%5D")
+    show(f"bot {who}", [s, r.get("id"), r.get("type")])
+    s, h, r = call(read, "GET", f"/repositories/{rid}/collaborators/{who}%5Bbot%5D/permission")
+    show(f"permission of {who}", [s, r.get("permission"), (r.get("user") or {}).get("id"), r.get("message")])
+s, h, r = call(app, "GET", "/app/hook/config")
+show("hook config", [s, sorted(r) if isinstance(r, dict) else r, r.get("url"), r.get("message")])
+req = urllib.request.Request(API + "/app")
+try:
+    urllib.request.urlopen(req)
+except urllib.error.HTTPError as e:
+    show("GET /app without a token", [e.code])
+for name, q, v in (("unknown field", "{viewer{nope}}", {}), ("bad cursor", "query($id:ID!){node(id:$id){... on Repository{pullRequests(first:1,after:\"zzz\"){nodes{number}}}}}", {"id": repo["node_id"]})):
+    s, h, r = call(read, "POST", "/graphql", {"query": q, "variables": v})
+    show(name, [s, r])
 
 # The life of a check, by repository id.
 name = "reads-probe"
