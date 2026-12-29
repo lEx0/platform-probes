@@ -1,0 +1,112 @@
+"""What an App can read by numeric repository id, and what it can see of branch rules."""
+import base64, json, os, subprocess, tempfile, time, urllib.error, urllib.request
+
+API = "https://api.github.com"
+REPO = os.environ["GITHUB_REPOSITORY"]
+SHA = os.environ["GITHUB_SHA"]
+log = []
+
+
+def call(token, method, path, body=None):
+    req = urllib.request.Request(API + path, method=method, data=None if body is None else json.dumps(body).encode())
+    req.add_header("Authorization", "Bearer " + token)
+    req.add_header("Accept", "application/vnd.github+json")
+    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, dict(r.headers), json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), json.loads(e.read() or b"null")
+
+
+def show(name, value):
+    log.append(f"## {name}\n{json.dumps(value, indent=1)[:5000]}")
+
+
+def jwt():
+    enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+    now = int(time.time())
+    head = enc(b'{"alg":"RS256","typ":"JWT"}') + b"." + enc(json.dumps({"iat": now - 60, "exp": now + 540, "iss": os.environ["APP_ID"]}).encode())
+    with tempfile.NamedTemporaryFile("w") as f:
+        f.write(os.environ["APP_KEY"])
+        f.flush()
+        sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", f.name], input=head, capture_output=True, check=True).stdout
+    return (head + b"." + enc(sig)).decode()
+
+
+app = jwt()
+s, h, repo = call(os.environ["LOG_TOKEN"], "GET", f"/repos/{REPO}")
+rid = repo["id"]
+s, h, me = call(app, "GET", "/app")
+show("GET /app", [s, {k: me.get(k) for k in ("id", "slug", "permissions", "events")}])
+s, h, one = call(app, "GET", f"/repositories/{rid}/installation")
+show("installation by repository id", [s, one.get("id"), one.get("permissions"), one.get("repository_selection"), one.get("message")])
+s, h, named = call(app, "GET", f"/repos/{REPO}/installation")
+show("installation by name", [s, named.get("id")])
+s, h, many = call(app, "GET", "/app/installations?per_page=100")
+show("installations", [s, len(many)])
+inst = named["id"]
+
+
+def token(perms):
+    s, h, t = call(app, "POST", f"/app/installations/{inst}/access_tokens", {"repository_ids": [rid], "permissions": perms})
+    show(f"token {perms}", [s, sorted(k for k in t if k != "token"), t.get("permissions"), t.get("expires_at"), t.get("message")])
+    return t.get("token", "")
+
+
+read = token({"contents": "read", "pull_requests": "read", "checks": "read", "metadata": "read"})
+write = token({"checks": "write", "pull_requests": "write", "contents": "read"})
+
+s, h, r = call(read, "GET", "/installation/repositories?per_page=100")
+show("installation repositories", [s, r.get("total_count"), [x["id"] for x in r.get("repositories", [])]])
+s, h, r = call(read, "GET", f"/repositories/{rid}")
+show("repository by id", [s, r.get("node_id"), r.get("visibility"), r.get("default_branch"), r.get("permissions")])
+s, h, pulls = call(read, "GET", f"/repositories/{rid}/pulls?state=open&per_page=5")
+show("pulls by id", [s, [p["number"] for p in pulls] if s == 200 else pulls])
+s, h, user = call(read, "GET", f"/user/{repo['owner']['id']}")
+show("user by id", [s, user.get("id") == repo["owner"]["id"]])
+s, h, r = call(read, "GET", f"/repositories/{rid}/collaborators/{user.get('login')}/permission")
+show("permission", [s, r.get("permission"), r.get("role_name"), (r.get("user") or {}).get("id") == repo["owner"]["id"], r.get("message"), h.get("X-Accepted-GitHub-Permissions")])
+s, h, r = call(read, "GET", f"/repositories/{rid}/collaborators/octocat/permission")
+show("permission of a stranger", [s, r.get("permission"), r.get("role_name"), r.get("message")])
+s, h, r = call(read, "POST", f"/repositories/{rid}/check-runs", {"name": "refused", "head_sha": SHA})
+show("a missing right", [s, r.get("message"), {k: v for k, v in h.items() if "permission" in k.lower() or "ratelimit" in k.lower()}])
+
+QUERY = """query($id:ID!){node(id:$id){... on Repository{
+ databaseId visibility isArchived defaultBranchRef{name}
+ refs(refPrefix:"refs/heads/",first:20,query:"base-"){nodes{name
+  refUpdateRule{pattern allowsForcePushes requiredApprovingReviewCount requiredStatusCheckContexts viewerCanPush}
+  branchProtectionRule{pattern isAdminEnforced requiresApprovingReviews restrictsPushes allowsForcePushes requiredStatusChecks{context app{databaseId}} bypassPullRequestAllowances(first:5){totalCount}}
+  rules(first:20){nodes{type repositoryRuleset{databaseId enforcement bypassActors(first:5){totalCount nodes{repositoryRoleName organizationAdmin bypassMode}}}
+   parameters{__typename ... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}} ... on PullRequestParameters{requiredApprovingReviewCount}}}}}}
+}}}"""
+s, h, r = call(read, "POST", "/graphql", {"query": QUERY, "variables": {"id": repo["node_id"]}})
+show("branch rules through GraphQL", [s, r])
+for branch in ("main", "base-classic", "base-status", "base-approve", "base-threads"):
+    s, h, r = call(read, "GET", f"/repositories/{rid}/rules/branches/{branch}")
+    show(f"rules of {branch}", [s, r])
+    for rule in {x["ruleset_id"] for x in r} if s == 200 else ():
+        s, h, x = call(read, "GET", f"/repositories/{rid}/rulesets/{rule}")
+        show(f"ruleset {rule}", [s, {k: x.get(k, "ABSENT") for k in ("enforcement", "bypass_actors", "current_user_can_bypass", "source_type")}])
+    s, h, r = call(read, "GET", f"/repositories/{rid}/branches/{branch}")
+    show(f"branch {branch}", [s, r.get("protected"), r.get("protection")])
+    s, h, r = call(read, "GET", f"/repositories/{rid}/branches/{branch}/protection")
+    show(f"protection of {branch}", [s, r.get("message"), h.get("X-Accepted-GitHub-Permissions")])
+
+# The life of a check, by repository id.
+name = "reads-probe"
+s, h, c = call(write, "POST", f"/repositories/{rid}/check-runs", {"name": name, "head_sha": SHA, "status": "in_progress", "output": {"title": "t", "summary": "s"}})
+show("check created", [s, c.get("status"), c.get("conclusion"), (c.get("app") or {}).get("id"), c.get("message")])
+s, h, r = call(write, "GET", f"/repositories/{rid}/commits/{SHA}/check-runs?check_name={name}&filter=latest&app_id={me['id']}")
+show("check found at once", [s, r.get("total_count"), [x["id"] == c.get("id") for x in r.get("check_runs", [])]])
+s, h, r = call(write, "PATCH", f"/repositories/{rid}/check-runs/{c.get('id')}", {"status": "completed", "conclusion": "neutral", "output": {"title": "t", "summary": "s"}})
+show("check finished", [s, r.get("status"), r.get("conclusion")])
+
+text = "\n".join(log)
+for secret in (app, read, write):
+    if secret:
+        text = text.replace(secret, "[token]")
+print(text)
+parts = [text[i:i + 60000] for i in range(0, len(text), 60000)]
+call(os.environ["LOG_TOKEN"], "POST", f"/repos/{REPO}/check-runs", {"name": "probe-log reads", "head_sha": SHA, "status": "completed", "conclusion": "neutral",
+     "output": {"title": "log", "summary": parts[0], "text": parts[1] if len(parts) > 1 else ""}})

@@ -1,0 +1,18 @@
+name: reads
+on:
+  push:
+    branches: [claude/project-thread-1ftzx9]
+permissions: {}
+jobs:
+  reads:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 probes/reads.py
+        env:
+          APP_ID: "6435767"
+          APP_KEY: ${{ secrets.PROBE_APP_KEY }}
+          LOG_TOKEN: ${{ github.token }}
