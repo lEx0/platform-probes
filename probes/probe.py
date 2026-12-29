@@ -90,6 +90,7 @@ def own_and_other_threads(pr):
     _, d, _ = state(pr)
     me = d["data"]["viewer"]["login"].replace("[bot]", "")
     nodes = d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    nodes = [t for t in nodes if t and t["comments"]["nodes"] and t["comments"]["nodes"][0]["author"]]
     own = [t for t in nodes if t["comments"]["nodes"][0]["author"]["login"] == me]
     other = [t for t in nodes if t["comments"]["nodes"][0]["author"]["login"] != me]
     return own, other
@@ -180,30 +181,111 @@ def p_rate_checks(pr):
     log("check runs", burst(130, 0.4, lambda k: check_run(pr, "probe-burst")))
 
 
-def p_rate_pending(pr):
-    """Draft review comments: nobody is notified, every draft is deleted."""
+def draft(pr, n, keep=False):
+    """A draft review with n comments. Nobody is notified."""
     path = f"/pulls/{pr['number']}/reviews"
     one = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    t = time.time()
+    c, d, h = rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
+    res = {**short((c, d, h)), "seconds": round(time.time() - t, 1)}
+    if c == 200 and not keep:
+        rest("DELETE", f"{path}/{d['id']}")
+    return c, res, d
 
-    def draft(n):
+
+def p_rate_batches(pr):
+    """Do comments inside one REST review count one by one."""
+    for i in range(8):
+        c, res, _ = draft(pr, 30)
+        log(f"REST draft with 30 comments #{i + 1}", res)
+        if c != 200:
+            break
+
+
+def p_rate_hour(pr):
+    """Below 80 a minute, past 500 an hour. A refused thread comes back as null, without an error."""
+    time.sleep(30)  # start from a clean minute
+    c, res, d = draft(pr, 1, keep=True)
+    log("draft", res)
+    if c != 200:
+        return
+    i = {"pullRequestReviewId": d["node_id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    made, t0 = 0, time.time()
+    for k in range(300):
         t = time.time()
-        c, d, h = rest("POST", path, {"commit_id": pr["head"]["sha"], "comments": [one] * n})
-        res = {**short((c, d, h)), "seconds": round(time.time() - t, 1)}
-        if c == 200:
-            rest("DELETE", f"{path}/{d['id']}")
-        return c, res
+        c, r, h = gql(ADD, i=i)
+        if c != 200 or r.get("errors") or not r["data"]["addPullRequestReviewThread"]["thread"]:
+            log("refused", {"http": c, "answer": r, "headers": h})
+            break
+        made += 1
+        time.sleep(max(0, 0.85 - (time.time() - t)))
+    log("threads made", {"made": made, "seconds": round(time.time() - t0)})
+    log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{d['id']}")))
+    log("REST draft right after", draft(pr, 1)[1])
 
-    for i in range(6):
-        c, res = draft(100)
-        log(f"REST draft with 100 comments #{i + 1}", res)
+
+def p_rate_publish(pr):
+    """Over the limit: can a review still be published through GraphQL."""
+    _, reviews, _ = rest("GET", f"/pulls/{pr['number']}/reviews?per_page=100")
+    for old in reviews:
+        if old["state"] == "PENDING":
+            log("delete old draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{old['id']}")))
+    time.sleep(45)  # start from a clean minute
+    for _ in range(4):
+        c, res, _d = draft(pr, 30)
+        log("REST draft with 30 comments", res)
         if c != 200:
             break
     else:
         return
-    log("check run while limited", short(check_run(pr, "probe-burst")))
-    log("draft with 1 comment while limited", draft(1)[1])
-    time.sleep(60)
-    log("draft with 1 comment after 60 s", draft(1)[1])
+    i = {"path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"}
+    c, r, h = state(pr)
+    log("GraphQL read", short((c, r, h)) if r.get("errors") else c)
+    cid = 5068532665
+    log("REST edit of a comment", short(rest("PATCH", f"/pulls/comments/{cid}", {"body": "probe: edited"})))
+    c, r, h = gql("mutation($p:ID!,$c:GitObjectID!){addPullRequestReview(input:{pullRequestId:$p,commitOID:$c}){pullRequestReview{id}}}",
+                  p=pr["node_id"], c=pr["head"]["sha"])
+    log("GraphQL new draft", short((c, r, h)))
+    if r.get("errors") or c != 200:
+        return
+    rid = r["data"]["addPullRequestReview"]["pullRequestReview"]["id"]
+    for k in range(2):
+        log("GraphQL thread while limited", gql(ADD, i={**i, "pullRequestReviewId": rid})[:2])
+    time.sleep(30)
+    log("GraphQL thread 30 s later", gql(ADD, i={**i, "pullRequestReviewId": rid})[:2])
+    log("GraphQL submit", short(gql("mutation($r:ID!){submitPullRequestReview(input:{pullRequestReviewId:$r,event:COMMENT,body:\"probe: late\"}){pullRequestReview{state}}}", r=rid)))
+
+
+def p_rate_scope(pr):
+    """Which other writes are closed once review comments are."""
+    time.sleep(30)  # start from a clean minute
+    for _ in range(4):
+        c, res, _d = draft(pr, 30)
+        log("REST draft with 30 comments", res)
+        if c != 200:
+            break
+    else:
+        return
+    n = pr["number"]
+    log("PR comment", short(rest("POST", f"/issues/{n}/comments", {"body": "probe: plain comment"})))
+    log("REST reply", short(rest("POST", f"/pulls/{n}/comments", {"body": "probe: reply", "in_reply_to": 5068532665})))
+    log("GraphQL reply", gql("mutation($t:ID!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:\"probe: reply\"}){comment{id}}}",
+                             t="PRRT_kwDOWkIKFM7JYv16")[:2])
+    log("GraphQL PR comment", gql("mutation($s:ID!){addComment(input:{subjectId:$s,body:\"probe: plain comment\"}){commentEdge{node{id}}}}", s=pr["node_id"])[:2])
+    log("review without comments", short(rest("POST", f"/pulls/{n}/reviews", {"event": "COMMENT", "body": "probe: body only"})))
+
+
+def p_limit_state(pr):
+    """Is comment creation open right now, through REST and through GraphQL."""
+    log("time", time.strftime("%H:%M:%S", time.gmtime()))
+    log("REST draft with 1 comment", draft(pr, 1)[1])
+    _, r, _ = gql("mutation($p:ID!){addPullRequestReview(input:{pullRequestId:$p}){pullRequestReview{id databaseId}}}", p=pr["node_id"])
+    if r.get("errors") or not r["data"]["addPullRequestReview"]:
+        log("GraphQL draft", r)
+        return
+    rev = r["data"]["addPullRequestReview"]["pullRequestReview"]
+    log("GraphQL thread", gql(ADD, i={"pullRequestReviewId": rev["id"], "path": "fixture/added.txt", "side": "RIGHT", "line": 30, "body": "probe: draft"})[:2])
+    log("delete draft", short(rest("DELETE", f"/pulls/{pr['number']}/reviews/{rev['databaseId']}")))
 
 
 def p_gate_foreign(_):
@@ -226,6 +308,29 @@ def p_gate(_):
             body["conclusion"] = con
         c, d, h = rest("POST", "/check-runs", body)
         log(f"gate {con or st}", merge_state(pr) if c == 201 else short((c, d, h)))
+    log("same check seen by a second PR into another branch", merge_state(find_pr("base-status2")))
+
+
+def p_gate_update(_):
+    """A new pending run after a finished green one."""
+    pr = find_pr("base-status")
+
+    def send(what, st, con=None, run=None):
+        body = {"status": st, **({"conclusion": con} if con else {})}
+        if run:
+            res = rest("PATCH", f"/check-runs/{run}", body)
+        else:
+            res = rest("POST", "/check-runs", {"name": "probe-gate", "head_sha": SHA, **body})
+        d = res[1] or {}
+        log(f"{what}: {con or st}", {"http": res[0], "answer": [d.get("status"), d.get("conclusion"), d.get("message")], **merge_state(pr)})
+        return d.get("id") or run
+
+    send("create A", "completed", "success")
+    b = send("create B", "in_progress")
+    send("update B", "completed", "success", b)
+    c = send("create C", "queued")
+    send("update C", "in_progress", None, c)
+    send("update C", "completed", "success", c)
 
 
 def p_approvals(_):

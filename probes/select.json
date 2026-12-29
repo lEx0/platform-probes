@@ -1,1 +1,1 @@
-{"write": ["rate_pending"]}
+{"app-read": ["approvals", "resolve"], "note": "read only installation"}

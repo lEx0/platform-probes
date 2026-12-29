@@ -11,6 +11,7 @@ jobs:
     permissions:
       contents: read
     strategy:
+      fail-fast: false
       max-parallel: 1
       matrix:
         profile: [app-write, app-read]
@@ -19,7 +20,7 @@ jobs:
       - id: token
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ vars.PROBE_APP_ID }}
+          app-id: 6435767
           private-key: ${{ secrets.PROBE_APP_KEY }}
           permission-contents: ${{ matrix.profile == 'app-write' && 'write' || 'read' }}
           permission-pull-requests: write
