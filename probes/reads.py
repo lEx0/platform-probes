@@ -88,6 +88,19 @@ for name, q, v in (("unknown field", "{viewer{nope}}", {}), ("bad cursor", "quer
     s, h, r = call(read, "POST", "/graphql", {"query": q, "variables": v})
     show(name, [s, r])
 
+# Who can bypass the rules, as far as an App is told.
+rules = json.load(open("probes/queries.json"))["rulesQuery"]
+for branch in ("base-bypass", "base-status", "base-classic"):
+    s, h, r = call(read, "POST", "/graphql", {"query": rules, "variables": {"repo": repo["node_id"], "ref": "refs/heads/" + branch}})
+    show(f"graphql rules of {branch}", [s, r])
+    s, h, r = call(read, "GET", f"/repositories/{rid}/branches/{branch}")
+    show(f"branch {branch}", [s, r.get("protected"), r.get("protection"), r.get("message")])
+    s, h, r = call(read, "GET", f"/repositories/{rid}/rules/branches/{branch}")
+    show(f"rules of {branch}", [s, r])
+    for i in sorted({x["ruleset_id"] for x in r} if s == 200 else []):
+        s, h, r = call(read, "GET", f"/repositories/{rid}/rulesets/{i}")
+        show(f"ruleset {i}", [s, "bypass_actors" in r, r.get("bypass_actors"), r.get("current_user_can_bypass"), r.get("message")])
+
 # The life of a check, by repository id.
 name = "reads-probe"
 s, h, c = call(write, "POST", f"/repositories/{rid}/check-runs", {"name": name, "head_sha": SHA, "status": "in_progress", "output": {"title": "t", "summary": "s"}})
