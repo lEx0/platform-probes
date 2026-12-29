@@ -72,26 +72,37 @@ show("permission of a stranger", [s, r.get("permission"), r.get("role_name"), r.
 s, h, r = call(read, "POST", f"/repositories/{rid}/check-runs", {"name": "refused", "head_sha": SHA})
 show("a missing right", [s, r.get("message"), {k: v for k, v in h.items() if "permission" in k.lower() or "ratelimit" in k.lower()}])
 
-QUERY = """query($id:ID!){node(id:$id){... on Repository{
- databaseId visibility isArchived defaultBranchRef{name}
- refs(refPrefix:"refs/heads/",first:20,query:"base-"){nodes{name
-  refUpdateRule{pattern allowsForcePushes requiredApprovingReviewCount requiredStatusCheckContexts viewerCanPush}
-  branchProtectionRule{pattern isAdminEnforced requiresApprovingReviews restrictsPushes allowsForcePushes requiredStatusChecks{context app{databaseId}} bypassPullRequestAllowances(first:5){totalCount}}
-  rules(first:20){nodes{type repositoryRuleset{databaseId enforcement bypassActors(first:5){totalCount nodes{repositoryRoleName organizationAdmin bypassMode}}}
-   parameters{__typename ... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}} ... on PullRequestParameters{requiredApprovingReviewCount}}}}}}
-}}}"""
-s, h, r = call(read, "POST", "/graphql", {"query": QUERY, "variables": {"id": repo["node_id"]}})
-show("branch rules through GraphQL", [s, r])
-for branch in ("main", "base-classic", "base-status", "base-approve", "base-threads"):
-    s, h, r = call(read, "GET", f"/repositories/{rid}/rules/branches/{branch}")
-    show(f"rules of {branch}", [s, r])
-    for rule in {x["ruleset_id"] for x in r} if s == 200 else ():
-        s, h, x = call(read, "GET", f"/repositories/{rid}/rulesets/{rule}")
-        show(f"ruleset {rule}", [s, {k: x.get(k, "ABSENT") for k in ("enforcement", "bypass_actors", "current_user_can_bypass", "source_type")}])
-    s, h, r = call(read, "GET", f"/repositories/{rid}/branches/{branch}")
-    show(f"branch {branch}", [s, r.get("protected"), r.get("protection")])
-    s, h, r = call(read, "GET", f"/repositories/{rid}/branches/{branch}/protection")
-    show(f"protection of {branch}", [s, r.get("message"), h.get("X-Accepted-GitHub-Permissions")])
+Q = json.load(open("probes/queries.json"))
+s, h, bot = call(read, "GET", f"/users/{me['slug']}%5Bbot%5D")
+show("account of the App", [s, bot.get("id"), bot.get("login"), bot.get("type")])
+
+
+def ask(name, **v):
+    s, h, r = call(read, "POST", "/graphql", {"query": Q[name], "variables": v})
+    return s, r
+
+
+s, r = ask("pullsQuery", repo=repo["node_id"], after=None)
+conn = r["data"]["node"]["pullRequests"]
+show("pullsQuery", [s, r.get("errors"), conn["pageInfo"], base64.b64decode(conn["pageInfo"]["endCursor"].split(":")[-1] + "==").hex(), [[p["number"], p["updatedAt"], p["author"], p["headRepository"]] for p in conn["nodes"]]])
+for n in [p["number"] for p in conn["nodes"]]:
+    s, r = ask("threadsQuery", repo=repo["node_id"], number=n, after=None)
+    t = r["data"]["node"]["pullRequest"]["reviewThreads"]
+    show(f"threads of {n}", [s, r.get("errors"), len(t["nodes"]), t["pageInfo"]["hasNextPage"], t["nodes"][:1]])
+    if t["nodes"]:
+        s, r = ask("commentsQuery", thread=t["nodes"][0]["id"], after=None)
+        show("comments of a thread", [s, r.get("errors"), len(r["data"]["node"]["comments"]["nodes"])])
+s, r = ask("pullQuery", repo=repo["node_id"], number=999999)
+show("no such pull request", [s, r])
+for ref in ("main", "base-status", "base-approve", "base-classic", "claude/project-thread-1ftzx9", "nothing-here"):
+    s, r = ask("rulesQuery", repo=repo["node_id"], ref="refs/heads/" + ref)
+    show(f"rulesQuery {ref}", [s, r])
+s, h, r = call(read, "GET", f"/repositories/{rid}/branches/claude%2Fproject-thread-1ftzx9")
+show("branch with a slash", [s, r.get("name")])
+env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
+       "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64.b64encode(f"x-access-token:{read}".encode()).decode()}
+g = subprocess.run(["git", "ls-remote", "--", f"https://github.com/{repo['full_name']}.git", "refs/pull/1/head"], capture_output=True, text=True, env=env, cwd="/tmp")
+show("git", [g.returncode, g.stdout])
 
 # The life of a check, by repository id.
 name = "reads-probe"
