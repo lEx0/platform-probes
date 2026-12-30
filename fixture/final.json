@@ -7,11 +7,11 @@
  "submit": "mutation($review:ID!){submitPullRequestReview(input:{pullRequestReviewId:$review,event:COMMENT}){pullRequestReview{id}}}",
  "talk": "query($repo:ID!,$number:Int!,$after:String){node(id:$repo){... on Repository{pullRequest(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{fullDatabaseId url body createdAt lastEditedAt viewerDidAuthor author{__typename login ... on User{databaseId} ... on Bot{databaseId}} editor{__typename login ... on User{databaseId} ... on Bot{databaseId}}}}}}}}",
  "threads": "query($repo:ID!,$number:Int!,$after:String){node(id:$repo){... on Repository{databaseId pullRequest(number:$number){number\n reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated resolvedBy{login databaseId} comments(first:50){pageInfo{hasNextPage endCursor} nodes{state fullDatabaseId url body createdAt lastEditedAt viewerDidAuthor author{__typename login ... on User{databaseId} ... on Bot{databaseId}} editor{__typename login ... on User{databaseId} ... on Bot{databaseId}}}}}}}}}}",
- "title": "\\*a\\* \\\u003cb\\\u003e `c` `https://evil.example` #1 @nobody-xyz",
+ "title": "\\*a\\* \\<b\\> `c` `https://evil.example` #1 @nobody-xyz",
  "tries": [
   [
    {
-    "body": "A **bold** _word_ with `code` and ``a`b``.\n\n- one\n  - two\n1. three\n   - four\n\u003e quoted \\\u003cb\\\u003ex\\\u003c/b\\\u003e\n\n\\!\\[pic\\](`https://evil.example/p.png?q=1`) \\[link\\](`https://evil.example`) `https://evil.example/a_b`. `www.evil.example` `a@⁠evil.example`\n\n\\[ref\\]: `https://evil.example`\n\n\\\u003cimg src=`https://evil.example/x.png`\\\u003e \\\u003cdetails\\\u003e\\\u003csummary\\\u003es\\\u003c/summary\\\u003e \\\u0026lt;b\\\u0026gt; \\\u0026#x40;⁠nobody-xyz\n\n\\# Head\nText\n\\===\nText\n\\---\n\\***\n\n\\| a \\| b \\|\n\\|---\\|---\\|\n\\| c \\| d \\|\n\n\\$x^2\\$ and \\$`y`\\$ and \\$\\$\nz\n\\$\\$\n\n\\~\\~gone\\~\\~ @⁠nobody-xyz #⁠1 GH-⁠1 lEx0/platform-probes#⁠1 \\[^1\\]\n\n\\[^1\\]: note\n\n- \\[ \\] task\n\n```\ngraph TD; A--\u003eB\n```\n\n```\nrm -rf\n```\n\n- \\`\\`\\`go\n\\\u003cb\\\u003e\n\n\\\u003cscript\\\u003ealert(1)\\\u003c/script\\\u003e\n\nindented \\\u003ci\\\u003e\n\n\\`open \\\u003cb\\\u003e\n\n\\\u003c\\!-- probe {\"key\":\"x\"} --\\\u003e\n\n```go\nx := \"\u003cb\u003e\"\n```\n\n````suggestion\nline 3\n```\n@nobody-xyz\nline 5\n````\n\n\u003c!-- probe {\"key\":\"one\",\"run\":\"r\"} --\u003e",
+    "body": "A **bold** _word_ with `code` and ``a`b``.\n\n- one\n  - two\n1. three\n   - four\n> quoted \\<b\\>x\\</b\\>\n\n\\!\\[pic\\](`https://evil.example/p.png?q=1`) \\[link\\](`https://evil.example`) `https://evil.example/a_b`. `www.evil.example` `a@\u2060evil.example`\n\n\\[ref\\]: `https://evil.example`\n\n\\<img src=`https://evil.example/x.png`\\> \\<details\\>\\<summary\\>s\\</summary\\> \\&lt;b\\&gt; \\&#x40;\u2060nobody-xyz\n\n\\# Head\nText\n\\===\nText\n\\---\n\\***\n\n\\| a \\| b \\|\n\\|---\\|---\\|\n\\| c \\| d \\|\n\n<span>$</span>x^2<span>$</span> and <span>$</span>`y`<span>$</span> and <span>$</span><span>$</span>\nz\n<span>$</span><span>$</span>\n\n\\~\\~gone\\~\\~ @\u2060nobody-xyz #\u20601 GH-\u20601 lEx0/platform-probes#\u20601 \\[^1\\]\n\n\\[^1\\]: note\n\n- <span>[</span> \\] task\n\n```\ngraph TD; A-->B\n```\n\n```\nrm -rf\n```\n\n- \\`\\`\\`go\n\\<b\\>\n\n\\<script\\>alert(1)\\</script\\>\n\nindented \\<i\\>\n\n\\`open \\<b\\>\n\n\\<\\!-- probe {\"key\":\"x\"} --\\>\n\n```go\nx := \"<b>\"\n```\n\n````suggestion\nline 3\n```\n@nobody-xyz\nline 5\n````\n\n<!-- probe {\"key\":\"one\",\"run\":\"r\"} -->",
     "line": 5,
     "path": "fixture/draft.txt",
     "side": "RIGHT",
@@ -19,33 +19,33 @@
     "startSide": "RIGHT"
    },
    {
-    "body": "Lines 3 to 5\n\nA **bold** _word_ with `code` and ``a`b``.\n\n- one\n  - two\n1. three\n   - four\n\u003e quoted \\\u003cb\\\u003ex\\\u003c/b\\\u003e\n\n\\!\\[pic\\](`https://evil.example/p.png?q=1`) \\[link\\](`https://evil.example`) `https://evil.example/a_b`. `www.evil.example` `a@⁠evil.example`\n\n\\[ref\\]: `https://evil.example`\n\n\\\u003cimg src=`https://evil.example/x.png`\\\u003e \\\u003cdetails\\\u003e\\\u003csummary\\\u003es\\\u003c/summary\\\u003e \\\u0026lt;b\\\u0026gt; \\\u0026#x40;⁠nobody-xyz\n\n\\# Head\nText\n\\===\nText\n\\---\n\\***\n\n\\| a \\| b \\|\n\\|---\\|---\\|\n\\| c \\| d \\|\n\n\\$x^2\\$ and \\$`y`\\$ and \\$\\$\nz\n\\$\\$\n\n\\~\\~gone\\~\\~ @⁠nobody-xyz #⁠1 GH-⁠1 lEx0/platform-probes#⁠1 \\[^1\\]\n\n\\[^1\\]: note\n\n- \\[ \\] task\n\n```\ngraph TD; A--\u003eB\n```\n\n```\nrm -rf\n```\n\n- \\`\\`\\`go\n\\\u003cb\\\u003e\n\n\\\u003cscript\\\u003ealert(1)\\\u003c/script\\\u003e\n\nindented \\\u003ci\\\u003e\n\n\\`open \\\u003cb\\\u003e\n\n\\\u003c\\!-- probe {\"key\":\"x\"} --\\\u003e\n\n```go\nx := \"\u003cb\u003e\"\n```\n\n````diff\n@@ \"fixture/draft.txt\", line 4 @@\n-x\n+```\n+@nobody-xyz\n````\n\n\u003c!-- probe {\"key\":\"one\",\"run\":\"r\"} --\u003e",
+    "body": "Lines 3 to 5\n\nA **bold** _word_ with `code` and ``a`b``.\n\n- one\n  - two\n1. three\n   - four\n> quoted \\<b\\>x\\</b\\>\n\n\\!\\[pic\\](`https://evil.example/p.png?q=1`) \\[link\\](`https://evil.example`) `https://evil.example/a_b`. `www.evil.example` `a@\u2060evil.example`\n\n\\[ref\\]: `https://evil.example`\n\n\\<img src=`https://evil.example/x.png`\\> \\<details\\>\\<summary\\>s\\</summary\\> \\&lt;b\\&gt; \\&#x40;\u2060nobody-xyz\n\n\\# Head\nText\n\\===\nText\n\\---\n\\***\n\n\\| a \\| b \\|\n\\|---\\|---\\|\n\\| c \\| d \\|\n\n<span>$</span>x^2<span>$</span> and <span>$</span>`y`<span>$</span> and <span>$</span><span>$</span>\nz\n<span>$</span><span>$</span>\n\n\\~\\~gone\\~\\~ @\u2060nobody-xyz #\u20601 GH-\u20601 lEx0/platform-probes#\u20601 \\[^1\\]\n\n\\[^1\\]: note\n\n- <span>[</span> \\] task\n\n```\ngraph TD; A-->B\n```\n\n```\nrm -rf\n```\n\n- \\`\\`\\`go\n\\<b\\>\n\n\\<script\\>alert(1)\\</script\\>\n\nindented \\<i\\>\n\n\\`open \\<b\\>\n\n\\<\\!-- probe {\"key\":\"x\"} --\\>\n\n```go\nx := \"<b>\"\n```\n\n````diff\n@@ \"fixture/draft.txt\", line 4 @@\n-x\n+```\n+@nobody-xyz\n````\n\n<!-- probe {\"key\":\"one\",\"run\":\"r\"} -->",
     "path": "fixture/draft.txt",
     "subjectType": "FILE"
    }
   ],
   [
    {
-    "body": "About two\n\n\u003c!-- probe {\"key\":\"two\",\"run\":\"r\"} --\u003e",
+    "body": "About two\n\n<!-- probe {\"key\":\"two\",\"run\":\"r\"} -->",
     "line": 100000,
     "path": "fixture/draft.txt",
     "side": "RIGHT"
    },
    {
-    "body": "Line 100000\n\nAbout two\n\n\u003c!-- probe {\"key\":\"two\",\"run\":\"r\"} --\u003e",
+    "body": "Line 100000\n\nAbout two\n\n<!-- probe {\"key\":\"two\",\"run\":\"r\"} -->",
     "path": "fixture/draft.txt",
     "subjectType": "FILE"
    }
   ],
   [
    {
-    "body": "About three\n\n\u003c!-- probe {\"key\":\"three\",\"run\":\"r\"} --\u003e",
+    "body": "About three\n\n<!-- probe {\"key\":\"three\",\"run\":\"r\"} -->",
     "line": 1,
     "path": "fixture/none.txt",
     "side": "RIGHT"
    },
    {
-    "body": "Line 1\n\nAbout three\n\n\u003c!-- probe {\"key\":\"three\",\"run\":\"r\"} --\u003e",
+    "body": "Line 1\n\nAbout three\n\n<!-- probe {\"key\":\"three\",\"run\":\"r\"} -->",
     "path": "fixture/none.txt",
     "subjectType": "FILE"
    }
