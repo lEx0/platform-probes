@@ -56,51 +56,43 @@ p = d["node"]["pullRequest"]
 for r in p["reviews"]["nodes"]:
     ask("drop an old draft", DROP, id=r["id"])
 ask("draft for an unknown commit", START, pr=p["id"], commit="1" * 40)
-rev = ask("draft", START, pr=p["id"], commit=head)["addPullRequestReview"]["pullRequestReview"]["id"]
-ask("second draft", START, pr=p["id"], commit=head)
-ask("empty draft submitted", SUBMIT, id=rev)
-d = ask("state with an empty draft", STATE, repo=node, number=number)
-left = d["node"]["pullRequest"]["reviews"]["nodes"]
-if not left:
-    rev = ask("draft again", START, pr=p["id"], commit=head)["addPullRequestReview"]["pullRequestReview"]["id"]
 
-f = {"pullRequestReviewId": rev, "path": "fixture/draft.txt"}
+
+def draft():
+    return ask("draft", START, pr=p["id"], commit=head)["addPullRequestReview"]["pullRequestReview"]["id"]
+
+
+def state(name):
+    d = ask(name, STATE.replace("url body state", "url state"), repo=node, number=number)["node"]["pullRequest"]
+    log.pop()
+    show(name, [[r["id"][-6:], r["comments"]["totalCount"]] for r in d["reviews"]["nodes"]] + [[t["path"], t["line"], t["subjectType"], t["comments"]["nodes"][0]["state"], t["comments"]["nodes"][0]["pullRequestReview"]["id"][-6:]] for t in d["reviewThreads"]["nodes"]])
+
+
 mark = "\n\n<!-- probe {\"key\":\"%s\"} -->"
 fence = "````suggestion\nchanged line 5\n\tand `code` @nobody-xyz\n````"
-add("threads in one request", [
-    {**f, "side": "RIGHT", "line": 5, "body": "one line\n\n" + fence + mark % "a"},
-    {**f, "side": "RIGHT", "line": 5000, "body": "bad line" + mark % "b"},
-    {**f, "side": "RIGHT", "startSide": "RIGHT", "startLine": 7, "line": 9, "body": "range\r\nwith trailing space  \n" + mark % "c"},
-    {**f, "subjectType": "FILE", "body": "file" + mark % "d"},
-    {**f, "path": "no/such.txt", "subjectType": "FILE", "body": "bad file" + mark % "e"},
-    {**f, "path": "README.md", "subjectType": "FILE", "body": "unchanged file" + mark % "f"},
-    {**f, "side": "RIGHT", "line": 6, "body": "double" + mark % "a"},
-])
-add("too long", [{**f, "side": "RIGHT", "line": 10, "body": "x" * 65537}, {**f, "side": "RIGHT", "line": 11, "body": "after the long one" + mark % "g"}])
-add("empty body", [{**f, "side": "RIGHT", "line": 12, "body": ""}])
-d = ask("state with a draft", STATE, repo=node, number=number)
-threads = d["node"]["pullRequest"]["reviewThreads"]["nodes"]
-double = [t for t in threads if t["comments"]["nodes"][0]["body"].startswith("double")]
-if double:
-    ask("delete a drafted comment", DROP_COMMENT, id=double[-1]["comments"]["nodes"][0]["id"])
-ask("submit", SUBMIT, id=rev)
-ask("submit twice", SUBMIT, id=rev)
-add("thread on a submitted review", [{**f, "side": "RIGHT", "line": 13, "body": "late" + mark % "h"}])
-ask("state after", STATE, repo=node, number=number)
-s, r = call("GET", f"/repositories/{rid}/pulls/{number}/reviews?per_page=100")
-show("reviews by REST", [s, [[x["id"], x["state"], x["body"], x["user"]["login"], x["commit_id"] == head] for x in r]])
-
-s, c = call("POST", f"/repositories/{rid}/issues/{number}/comments", {"body": "card" + mark % "card"})
-show("card", [s, c.get("id"), c.get("html_url"), c.get("body"), c.get("message"), (c.get("user") or {}).get("id"), (c.get("performed_via_github_app") or {}).get("id")])
-if s == 201:
-    s, r = call("PATCH", f"/repositories/{rid}/issues/comments/{c['id']}", {"body": "card 2" + mark % "card"})
-    show("card edited", [s, r.get("body"), r.get("message")])
-    s, r = call("GET", f"/repositories/{rid}/issues/comments/{c['id']}")
-    show("card read", [s, r.get("body")])
-    s, r = call("DELETE", f"/repositories/{rid}/issues/comments/{c['id']}")
-    show("card deleted", [s, r])
-    s, r = call("PATCH", f"/repositories/{rid}/issues/comments/{c['id']}", {"body": "card 3"})
-    show("a deleted card edited", [s, r])
+line = lambda rev, n, body: {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "side": "RIGHT", "line": n, "body": body}
+for name, body in (("65536 letters", "x" * 65536), ("65537 letters", "x" * 65537), ("40000 letters of two bytes", "\u044f" * 40000), ("empty body", "")):
+    rev = draft()
+    add(name, [line(rev, 20, body)])
+    ask("submit " + name, SUBMIT, id=rev)
+    state("after " + name)
+    ask("drop " + name, DROP, id=rev)
+state("after all drops")
+rev = draft()
+add("bad place only", [line(rev, 5000, "x")])
+ask("submit without comments", SUBMIT, id=rev)
+ask("drop without comments", DROP, id=rev)
+rev = draft()
+add("good", [line(rev, 5, "one line\n\n" + fence + mark % "a"), {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "subjectType": "FILE", "body": "file" + mark % "d"}])
+ask("submit good", SUBMIT, id=rev)
+ask("submit good twice", SUBMIT, id=rev)
+state("after good")
+add("thread on a submitted review", [line(rev, 13, "late" + mark % "h")])
+state("after late")
+ask("submit late", SUBMIT, id=rev)
+ask("drop a submitted review", DROP, id=rev)
+ask("html", "query($id:ID!){node(id:$id){... on PullRequestReview{state body comments(first:5){nodes{bodyHTML state}}}}}", id=rev)
+state("at the end")
 
 text = "\n".join(log).replace(APP, "[token]")
 print(text)
