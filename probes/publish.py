@@ -75,9 +75,15 @@ def main():
     state("after the first")
     add("last tries", rev, [t[-1] for t in q["tries"][1:]])
     state("after the last")
-    quiet("files", q["files"], lambda p: p["files"], **where)
+    st, files = call("GET", f"/repositories/{rid}/pulls/{number}/files?per_page=100&page=1")
+    show("files", [st, [[f["filename"], f["status"], [l for l in f.get("patch", "none").split("\n") if l.startswith("@@")]] for f in files]])
     ask("submit", q["submit"], review=rev)
-    state("after submit")
+    after = state("after submit")
+    mine = [x for x in after["reviewThreads"]["nodes"] if x["comments"]["nodes"]][-1]
+    show("answers", mine["comments"]["totalCount"])
+    path = f"/repositories/{rid}/pulls/comments/{mine['comments']['nodes'][0]['fullDatabaseId']}"
+    show("delete a published comment", [call("DELETE", path), call("DELETE", path)])
+    state("after the deletion")
     quiet("threads", q["threads"], lambda p: [p["reviewThreads"]["pageInfo"], p["reviewThreads"]["nodes"][-1:]], **where)
     d = ask("last thread", "query($repo:ID!,$number:Int!){node(id:$repo){... on Repository{pullRequest(number:$number){reviewThreads(last:3){nodes{id comments(first:1){nodes{bodyHTML}}}}}}}}", repo=node, number=number)
     t = d["node"]["pullRequest"]["reviewThreads"]["nodes"][0]["id"]
