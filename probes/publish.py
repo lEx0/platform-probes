@@ -44,56 +44,64 @@ def add(name, inputs):
     return ask(name, f"mutation({head}){{{body}}}", **{f"i{n}": i for n, i in enumerate(inputs)})
 
 
-s, repo = call("GET", f"/repos/{REPO}")
-rid, node = repo["id"], repo["node_id"]
-s, prs = call("GET", f"/repositories/{rid}/pulls?state=open&head={REPO.split('/')[0]}:claude/project-thread-be6tpc")
-pr = prs[0]
-number, head = pr["number"], pr["head"]["sha"]
-show("pull request", [number, head == SHA])
+def main():
+    global p, head, node, number
+    s, repo = call("GET", f"/repos/{REPO}")
+    rid, node = repo["id"], repo["node_id"]
+    s, prs = call("GET", f"/repositories/{rid}/pulls?state=open&head={REPO.split('/')[0]}:claude/project-thread-be6tpc")
+    pr = prs[0]
+    number, head = pr["number"], pr["head"]["sha"]
+    show("pull request", [number, head == SHA])
 
-d = ask("state before", STATE, repo=node, number=number)
-p = d["node"]["pullRequest"]
-for r in p["reviews"]["nodes"]:
-    ask("drop an old draft", DROP, id=r["id"])
-ask("draft for an unknown commit", START, pr=p["id"], commit="1" * 40)
-
-
-def draft():
-    return ask("draft", START, pr=p["id"], commit=head)["addPullRequestReview"]["pullRequestReview"]["id"]
+    d = ask("state before", STATE, repo=node, number=number)
+    p = d["node"]["pullRequest"]
+    for r in p["reviews"]["nodes"]:
+        ask("drop an old draft", DROP, id=r["id"])
+    ask("draft for an unknown commit", START, pr=p["id"], commit="1" * 40)
 
 
-def state(name):
-    d = ask(name, STATE.replace("url body state", "url state"), repo=node, number=number)["node"]["pullRequest"]
-    log.pop()
-    show(name, [[r["id"][-6:], r["comments"]["totalCount"]] for r in d["reviews"]["nodes"]] + [[t["path"], t["line"], t["subjectType"], t["comments"]["nodes"][0]["state"], t["comments"]["nodes"][0]["pullRequestReview"]["id"][-6:]] for t in d["reviewThreads"]["nodes"]])
+    def draft():
+        return ask("draft", START, pr=p["id"], commit=head)["addPullRequestReview"]["pullRequestReview"]["id"]
 
 
-mark = "\n\n<!-- probe {\"key\":\"%s\"} -->"
-fence = "````suggestion\nchanged line 5\n\tand `code` @nobody-xyz\n````"
-line = lambda rev, n, body: {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "side": "RIGHT", "line": n, "body": body}
-for name, body in (("65536 letters", "x" * 65536), ("65537 letters", "x" * 65537), ("40000 letters of two bytes", "\u044f" * 40000), ("empty body", "")):
+    def state(name):
+        d = ask(name, STATE.replace("url body state", "url state"), repo=node, number=number)["node"]["pullRequest"]
+        log.pop()
+        show(name, [[r["id"][-6:], r["comments"]["totalCount"]] for r in d["reviews"]["nodes"]] + [[t["path"], t["line"], t["subjectType"], t["comments"]["nodes"][0]["state"], ((t["comments"]["nodes"] or [{}])[0].get("pullRequestReview") or {}).get("id", "none")[-6:], t["comments"]["nodes"][0]["fullDatabaseId"]] for t in d["reviewThreads"]["nodes"]])
+
+
+    mark = "\n\n<!-- probe {\"key\":\"%s\"} -->"
+    fence = "````suggestion\nchanged line 5\n\tand `code` @nobody-xyz\n````"
+    line = lambda rev, n, body: {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "side": "RIGHT", "line": n, "body": body}
+    for name, body in (("65536 letters", "x" * 65536), ("65537 letters", "x" * 65537), ("40000 letters of two bytes", "\u044f" * 40000), ("empty body", "")):
+        rev = draft()
+        add(name, [line(rev, 20, body)])
+        ask("submit " + name, SUBMIT, id=rev)
+        state("after " + name)
+        ask("drop " + name, DROP, id=rev)
+    state("after all drops")
     rev = draft()
-    add(name, [line(rev, 20, body)])
-    ask("submit " + name, SUBMIT, id=rev)
-    state("after " + name)
-    ask("drop " + name, DROP, id=rev)
-state("after all drops")
-rev = draft()
-add("bad place only", [line(rev, 5000, "x")])
-ask("submit without comments", SUBMIT, id=rev)
-ask("drop without comments", DROP, id=rev)
-rev = draft()
-add("good", [line(rev, 5, "one line\n\n" + fence + mark % "a"), {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "subjectType": "FILE", "body": "file" + mark % "d"}])
-ask("submit good", SUBMIT, id=rev)
-ask("submit good twice", SUBMIT, id=rev)
-state("after good")
-add("thread on a submitted review", [line(rev, 13, "late" + mark % "h")])
-state("after late")
-ask("submit late", SUBMIT, id=rev)
-ask("drop a submitted review", DROP, id=rev)
-ask("html", "query($id:ID!){node(id:$id){... on PullRequestReview{state body comments(first:5){nodes{bodyHTML state}}}}}", id=rev)
-state("at the end")
+    add("bad place only", [line(rev, 5000, "x")])
+    ask("submit without comments", SUBMIT, id=rev)
+    ask("drop without comments", DROP, id=rev)
+    rev = draft()
+    add("good", [line(rev, 5, "one line\n\n" + fence + mark % "a"), {"pullRequestReviewId": rev, "path": "fixture/draft.txt", "subjectType": "FILE", "body": "file" + mark % "d"}])
+    ask("submit good", SUBMIT, id=rev)
+    ask("submit good twice", SUBMIT, id=rev)
+    state("after good")
+    add("thread on a submitted review", [line(rev, 13, "late" + mark % "h")])
+    state("after late")
+    ask("submit late", SUBMIT, id=rev)
+    ask("drop a submitted review", DROP, id=rev)
+    ask("html", "query($id:ID!){node(id:$id){... on PullRequestReview{state body comments(first:5){nodes{bodyHTML state}}}}}", id=rev)
+    state("at the end")
 
+
+
+try:
+    main()
+except Exception as e:
+    show("broken", repr(e))
 text = "\n".join(log).replace(APP, "[token]")
 print(text)
 parts = [text[i:i + 60000] for i in range(0, len(text), 60000)]
