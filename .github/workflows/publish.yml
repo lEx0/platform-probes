@@ -1,0 +1,24 @@
+name: publish
+on:
+  push:
+    branches: [claude/project-thread-be6tpc]
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: 6435767
+          private-key: ${{ secrets.PROBE_APP_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - run: python3 probes/publish.py
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          LOG_TOKEN: ${{ github.token }}
