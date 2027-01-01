@@ -12,8 +12,6 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v4
-      - run: python3 probes/queue.py
+      - run: python3 probes/chain.py
         env:
-          APP_ID: "6435767"
-          APP_KEY: ${{ secrets.PROBE_APP_KEY }}
           LOG_TOKEN: ${{ github.token }}
