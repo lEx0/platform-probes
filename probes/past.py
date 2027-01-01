@@ -41,81 +41,45 @@ def jwt():
     return (head + b"." + enc(sig)).decode()
 
 
-ACCOUNT = "{__typename login ... on User{databaseId} ... on Bot{databaseId}}"
-SAID = f"fullDatabaseId url body createdAt:publishedAt written:createdAt lastEditedAt viewerDidAuthor author{ACCOUNT} editor{ACCOUNT}"
-PAST = f"""number url title body isDraft state createdAt closedAt updatedAt baseRefName baseRefOid headRefOid additions deletions changedFiles
- author{ACCOUNT} headRepository{{databaseId}} labels(first:100){{nodes{{name}}}} mergeCommit{{oid message}} commits{{totalCount}}
- timelineItems(first:1,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){{nodes{{__typename ... on ReadyForReviewEvent{{createdAt}}}}}}
- files(first:100){{totalCount pageInfo{{hasNextPage endCursor}} nodes{{path additions deletions changeType}}}}
- reviews(first:50){{pageInfo{{hasNextPage endCursor}} nodes{{state submittedAt body author{ACCOUNT}}}}}
- comments(first:50){{pageInfo{{hasNextPage endCursor}} nodes{{{SAID}}}}}
- reviewThreads(first:50){{pageInfo{{hasNextPage endCursor}} nodes{{id isResolved isOutdated path line originalLine originalStartLine diffSide subjectType resolvedBy{{login databaseId}}
-  comments(first:20){{pageInfo{{hasNextPage endCursor}} nodes{{state originalCommit{{oid}} {SAID}}}}}}}}}"""
-LIST = f"query($repo:ID!,$first:Int!,$after:String){{rateLimit{{cost remaining limit resetAt nodeCount}} node(id:$repo){{... on Repository{{databaseId nameWithOwner pullRequests(states:[MERGED,CLOSED],first:$first,after:$after,orderBy:{{field:UPDATED_AT,direction:DESC}}){{pageInfo{{hasNextPage endCursor}} nodes{{{PAST}}}}}}}}}}}"
+Q = json.load(open("probes/queries.json"))
 
 
-def page(token, repo, first, after=None):
+def ask(token, name, **v):
     t = time.time()
-    s, h, r = call(token, "POST", "/graphql", {"query": LIST, "variables": {"repo": repo, "first": first, "after": after}})
-    errs = r.get("errors") if isinstance(r, dict) else r
-    return s, round(time.time() - t, 1), errs, (r.get("data") or {}) if isinstance(r, dict) else {}
+    s, h, r = call(token, "POST", "/graphql", {"query": Q[name], "variables": v})
+    return s, round(time.time() - t, 1), (r.get("errors") if isinstance(r, dict) else r), ((r.get("data") or {}).get("node") or {}) if isinstance(r, dict) else {}
 
-
-app = jwt()
-s, h, repo = call(os.environ["LOG_TOKEN"], "GET", f"/repos/{REPO}")
-s, h, inst = call(app, "GET", f"/repositories/{repo['id']}/installation")
-s, h, t = call(app, "POST", f"/app/installations/{inst['id']}/access_tokens", {"repository_ids": [repo["id"]], "permissions": {"contents": "read", "pull_requests": "read", "metadata": "read"}})
-read = t["token"]
-s, h, lim = call(read, "GET", "/rate_limit")
-show("rate_limit of an installation token", [s, lim["resources"].get("core"), lim["resources"].get("graphql")])
-
-s, took, errs, d = page(read, repo["node_id"], 10)
-show("our repository, App", [s, took, errs, d.get("rateLimit"), d.get("node")])
 
 ours = os.environ["LOG_TOKEN"]
-for name in ["cli/cli", "golang/go", "prometheus/prometheus", "grafana/grafana"]:
-    s, h, other = call(ours, "GET", f"/repos/{name}")
-    after, rows, seen = None, [], collections.Counter()
-    for first in (10, 10, 25):
-        s, took, errs, d = page(ours, other["node_id"], first, after)
-        node = d.get("node")
-        rows.append([first, s, took, errs, d.get("rateLimit")])
-        if not node:
-            continue
-        conn = node["pullRequests"]
-        after = conn["pageInfo"]["endCursor"]
-        for p in conn["nodes"]:
-            seen["pulls"] += 1
-            seen[p["state"]] += 1
-            seen["no author"] += p["author"] is None
-            seen["merged without mergeCommit"] += p["state"] == "MERGED" and p["mergeCommit"] is None
-            seen["no head repository"] += p["headRepository"] is None
-            for k in ("files", "reviews", "comments", "reviewThreads"):
-                seen[k] += len(p[k]["nodes"] or [])
-                seen[k + " has more"] += p[k]["pageInfo"]["hasNextPage"]
-                seen[k + " null"] += any(x is None for x in p[k]["nodes"] or [])
-            seen["files null list"] += p["files"]["nodes"] is None
-            seen["files count differs"] += p["files"]["totalCount"] != p["changedFiles"]
-            for x in p["timelineItems"]["nodes"]:
-                seen[x["__typename"]] += 1
-            for x in p["files"]["nodes"] or []:
-                seen["change " + x["changeType"]] += 1
-            for x in p["reviews"]["nodes"]:
-                seen["review " + x["state"]] += 1
-                seen["review without time"] += x["submittedAt"] is None
-            for x in p["reviewThreads"]["nodes"]:
-                seen["side " + str(x["diffSide"]) + " " + x["subjectType"]] += 1
-                seen["thread without originalLine"] += x["originalLine"] is None
-                seen["thread has more"] += x["comments"]["pageInfo"]["hasNextPage"]
-                for c in x["comments"]["nodes"]:
-                    seen["comment without originalCommit"] += c["originalCommit"] is None
-                    seen["comment without publishedAt"] += c["createdAt"] is None
-                    seen["comment published later"] += c["createdAt"] != c["written"]
-            for x in p["comments"]["nodes"]:
-                seen["talk without publishedAt"] += x["createdAt"] is None
-            low = p["body"] + "\n" + ((p["mergeCommit"] or {}).get("message") or "")
-            seen["names a revert"] += p["title"].startswith("Revert ") or "This reverts commit" in low or "Reverts " in low
-    show(name, [rows, seen])
+s, h, other = call(ours, "GET", "/repos/kubernetes/kubernetes")
+repo = other["node_id"]
+s, took, errs, node = ask(ours, "past", repo=repo, first=25, after=None)
+show("page", [s, took, errs, len(node["pullRequests"]["nodes"]), node["pullRequests"]["pageInfo"]["hasNextPage"]])
+# The parts one by one for a pull request with many of each, from the start and then from a cursor.
+for number in (136792, 130000, 105126):
+    for part in ("files", "reviews", "comments", "reviewThreads"):
+        after, sizes = None, []
+        for _ in range(3):
+            s, took, errs, node = ask(ours, part, repo=repo, number=number, after=after)
+            if errs or not node.get("pullRequest"):
+                sizes.append([s, took, errs])
+                break
+            conn = node["pullRequest"][part]
+            sizes.append([s, took, len(conn["nodes"])])
+            if part == "reviewThreads" and conn["nodes"]:
+                big = max(conn["nodes"], key=lambda x: len(x["comments"]["nodes"]))
+                s, took, errs, t = ask(ours, "thread", thread=big["id"], after=None)
+                sizes[-1].append(["thread", s, errs, len(t["comments"]["nodes"]), sorted(t["comments"]["nodes"][0])])
+            after = conn["pageInfo"]["endCursor"]
+            if not conn["pageInfo"]["hasNextPage"]:
+                break
+        show(f"{number} {part}", sizes)
+s, h, lim = call(ours, "GET", "/rate_limit")
+before = lim["resources"]["graphql"]["remaining"]
+s, h, lim = call(ours, "GET", "/rate_limit")
+show("rate_limit costs", [before, lim["resources"]["graphql"]["remaining"]])
+s, took, errs, node = ask(ours, "past", repo=repo, first=25, after="zzz")
+show("bad cursor", [s, errs])
 
 text = "\n\n".join(log)
 call(ours, "POST", f"/repos/{REPO}/check-runs", {"name": "probe-log past", "head_sha": SHA, "status": "completed", "conclusion": "neutral", "output": {"title": "past", "summary": text[:60000]}})
