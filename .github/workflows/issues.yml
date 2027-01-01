@@ -1,0 +1,18 @@
+name: issues
+on:
+  push:
+    branches: [claude/project-thread-xzx6g8]
+permissions: {}
+jobs:
+  issues:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 probes/issues.py
+        env:
+          TOKEN: ${{ github.token }}
